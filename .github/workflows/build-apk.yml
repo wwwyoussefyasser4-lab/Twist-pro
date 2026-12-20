@@ -50,12 +50,18 @@ jobs:
           p = pathlib.Path(sys.argv[1])
           text = p.read_text(errors="replace") if p.exists() else "Build log was not created."
           text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-          lines = text.splitlines()
-          markers = ("error", "failed", "exception", "traceback", "fatal", "could not", "cannot", "not found", "unsupported", "what went wrong", "build failed", "non-zero")
-          chosen = [line.strip() for line in lines if any(marker in line.lower() for marker in markers)][-8:]
-          if not chosen:
-              chosen = [line.strip() for line in lines[-10:]]
-          summary = " | ".join(chosen)[:2200] or "No build output was available."
+          lines = [line.strip() for line in text.splitlines() if line.strip()]
+          generic = "Error building Flet app - see the log of failed command above."
+          recent = []
+          for line in reversed(lines):
+              if generic in line:
+                  continue
+              if not recent or line != recent[-1]:
+                  recent.append(line)
+              if len(recent) >= 35:
+                  break
+          summary = "\n".join(reversed(recent))[-5000:] or "No useful build output was available."
+          summary = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED]", summary)
           summary = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Flet build diagnostic::{summary}")
           PY
