@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+/build/
+/src/build/
+/.flet/
+.env
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key

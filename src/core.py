@@ -9,9 +9,7 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import quote as url_quote
 import requests
 from requests.adapters import HTTPAdapter
-import urllib3
-
-urllib3.disable_warnings()
+from lib.security import PinnedHTTPSAdapter, decrypt_text, encrypt_text, is_encrypted
 
 EGYPT_TZ = timezone(timedelta(hours=2))
 logging.basicConfig(format="%(asctime)s - %(levelname)s - %(message)s", level=logging.WARNING)
@@ -148,7 +146,7 @@ def save_db(data=None):
         target = data if data is not None else DB
         try:
             tmp = f"{DB_FILE}.{threading.get_ident()}.tmp"
-            snapshot = json.dumps(target, ensure_ascii=False, indent=2)
+            snapshot = encrypt_text(json.dumps(target, ensure_ascii=False, indent=2))
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(snapshot)
                 f.flush()
@@ -194,7 +192,14 @@ def load_db():
             return d
         try:
             with open(DB_FILE, "r", encoding="utf-8") as f:
-                return _normalize_db(json.load(f))
+                raw = f.read()
+            if is_encrypted(raw):
+                return _normalize_db(json.loads(decrypt_text(raw)))
+            # One-time migration: rewrite legacy plaintext in-place using the
+            # authenticated encrypted format; no plaintext backup is retained.
+            migrated = _normalize_db(json.loads(raw))
+            save_db(migrated)
+            return migrated
         except Exception as e:
             logging.warning(f"load_db: {e}")
             return json.loads(json.dumps(DEFAULT_DB))
@@ -271,7 +276,8 @@ def test_and_clean_proxies(remove_dead=True, max_latency_ms=4000):
                     proxies={"http": pu, "https": pu},
                     headers={"user-agent": "Twist-Mobile/11.2.10", "accept": "application/json"},
                     timeout=3.5,
-                    verify=False,
+                    verify=True,
+                    allow_redirects=False,
                 )
                 ms = int((time.time() - t0) * 1000)
                 if r.status_code in (200, 201, 400, 401, 404, 422, 429) and ms <= max_latency_ms:
@@ -304,9 +310,9 @@ class TwistClient:
     def __init__(self, data=None):
         data = data or {}
         self._http = requests.Session()
-        adapter = HTTPAdapter(pool_connections=10, pool_maxsize=15)
+        adapter = PinnedHTTPSAdapter(pool_connections=10, pool_maxsize=15)
         self._http.mount("https://", adapter)
-        self._http.mount("http://", adapter)
+        self._http.trust_env = False
 
         self.phone = data.get("phone")
         self.token = data.get("token")
@@ -475,11 +481,11 @@ class TwistClient:
                     if method == "GET":
                         return self._http.get(
                             url, headers=hdrs, proxies=px,
-                            timeout=(4, timeout), verify=False
+                            timeout=(4, timeout), verify=True, allow_redirects=False
                         )
                     return self._http.post(
                         url, json=payload, headers=hdrs, proxies=px,
-                        timeout=(4, timeout), verify=False
+                        timeout=(4, timeout), verify=True, allow_redirects=False
                     )
                 except requests.exceptions.ReadTimeout as e:
                     logging.warning(f"req {ep} timeout (proxy={bool(px)}): {e}")

@@ -99,11 +99,40 @@ class TwistApp:
             padding=ft.padding.symmetric(6, 6), margin=ft.margin.only(left=12, right=12, bottom=10, top=4),
         )
         self._build_nav()
-        page.add(ft.Container(
+        app_root = ft.Container(
             expand=True,
             gradient=ft.LinearGradient(begin=ft.alignment.top_left, end=ft.alignment.bottom_right, colors=BG_GRAD),
             content=ft.SafeArea(ft.Column([self.body, self.nav], spacing=0, expand=True), expand=True),
-        ))
+        )
+        self._splash_done = threading.Event()
+        self._splash_logo = ft.Container(
+            content=ft.Image(src="icon.png", width=218, height=218, fit=ft.ImageFit.CONTAIN),
+            width=238, height=238, padding=8, border_radius=34,
+            bgcolor=ft.Colors.with_opacity(0.08, "white"), border=ft.border.all(1, W(0.16)),
+            shadow=ft.BoxShadow(blur_radius=42, spread_radius=-10,
+                                color=ft.Colors.with_opacity(0.34, ACCENT), offset=ft.Offset(0, 12)),
+            scale=0.94, animate_scale=ft.Animation(520, ft.AnimationCurve.EASE_OUT),
+        )
+        self.splash = ft.Container(
+            left=0, right=0, top=0, bottom=0, bgcolor=BG,
+            gradient=ft.LinearGradient(begin=ft.alignment.top_left, end=ft.alignment.bottom_right,
+                                      colors=["#10102B", "#080812", "#06141B"]),
+            opacity=0, animate_opacity=ft.Animation(450, ft.AnimationCurve.EASE_OUT),
+            content=ft.Column([
+                self._splash_logo,
+                ft.Text("TWIST PRO", size=26, weight=ft.FontWeight.BOLD, color=TXT,
+                        font_family="Cairo", text_align=ft.TextAlign.CENTER),
+                ft.Text("إدارة حسابك بأسلوب أذكى", size=14, color=ACCENT2,
+                        font_family="Cairo", text_align=ft.TextAlign.CENTER),
+                ft.ProgressRing(width=30, height=30, stroke_width=3, color=ACCENT2),
+                ft.Text("جاري تجهيز التطبيق بأمان…", size=12, color=MUTED,
+                        font_family="Cairo", text_align=ft.TextAlign.CENTER),
+                ft.TextButton("اضغط للدخول", on_click=lambda e: self._splash_done.set(),
+                              style=ft.ButtonStyle(color=ACCENT2)),
+            ], alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=15, tight=True),
+        )
+        page.add(ft.Stack([app_root, self.splash], expand=True))
 
         core.NOTIFY_LISTENERS.append(self._on_notify)
         try:
@@ -112,8 +141,12 @@ class TwistApp:
             pass
 
         self.render()
+        self.splash.opacity = 1
+        self._splash_logo.scale = 1.0
+        page.update()
         core.start_scheduler()
         page.run_thread(self._catch_up)
+        page.run_thread(self._dismiss_splash)
 
     # ============ أدوات عامة ============
     def toast(self, msg, color="#2A2A36"):
@@ -130,6 +163,25 @@ class TwistApp:
         st = str(getattr(e, "state", getattr(e, "data", ""))).lower()
         if "resume" in st:
             self.page.run_thread(self._catch_up)
+
+    def _dismiss_splash(self):
+        for scale in (1.045, 0.98, 1.025, 1.0):
+            if self._splash_done.wait(0.42):
+                break
+            try:
+                self._splash_logo.scale = scale
+                self.page.update()
+            except Exception:
+                return
+        self._splash_done.wait(0.45)
+        try:
+            self.splash.opacity = 0
+            self.page.update()
+            time.sleep(0.48)
+            self.splash.visible = False
+            self.page.update()
+        except Exception:
+            pass
 
     def _catch_up(self):
         """نفس run_due_smart_on_sync: لو فات وقت تجميع/سحب والتطبيق مقفول، ينفذ أول ما يتفتح"""
@@ -1065,9 +1117,26 @@ class TwistApp:
                 self.toast("📭 لا توجد عمليات على السيرفر")
         self.run_task(["جاري تحميل سجلك من تويست"], fn, done)
 
-    # ============ المزيد: بروكسيات / نسخ احتياطي / سجل ============
+    # ============ المزيد: الإعدادات / قنوات المطور / سجل ============
     def view_more(self):
         log_text = "\n".join(core.LOG_LINES[-120:]) or "لا يوجد سجل بعد."
+        telegram_links = [
+            ("قناة C_8_G_8", "آخر أخبار وتحديثات التطبيق", "https://t.me/C_8_G_8"),
+            ("قناة TEAM J.O.E", "قناة فريق التطوير", "https://t.me/TEAM_J_O_E"),
+            ("المطور @J5_77", "الحساب الخاص بالمطور على تيليجرام", "https://t.me/J5_77"),
+        ]
+        telegram_tiles = [
+            ft.ListTile(
+                leading=ft.Container(ft.Icon(ft.Icons.SEND_ROUNDED, color="#29A9E8", size=21),
+                                     bgcolor=ft.Colors.with_opacity(0.14, "#29A9E8"),
+                                     border_radius=14, padding=10),
+                title=ft.Text(label, color=TXT, weight=ft.FontWeight.W_600, size=14),
+                subtitle=muted(description, 11),
+                trailing=ft.Icon(ft.Icons.OPEN_IN_NEW, color=MUTED, size=18),
+                on_click=lambda e, url=url: self.page.launch_url(url),
+            )
+            for label, description, url in telegram_links
+        ]
         return ft.Column([
             self.header("الإعدادات والأدوات", ft.Icons.TUNE),
             card(ft.Column([
@@ -1077,14 +1146,10 @@ class TwistApp:
                 muted("بتراجع كل 30 ثانية: نبض الجلسة كل 6 ساعات + التجميع والسحب في مواعيدهم لكل الحسابات.", 11),
             ])),
             card(ft.Column([
-                title("نسخة احتياطية"),
-                muted("انسخ بيانات كل الحسابات والإعدادات، أو استورد نسخة (بيقبل كمان ملف bot_data.json بتاع البوت القديم).", 12),
-                ft.Row([
-                    ft.OutlinedButton("نسخ للحافظة", icon=ft.Icons.COPY, on_click=lambda e: self.export_backup()),
-                    ft.OutlinedButton("استيراد ملف", icon=ft.Icons.UPLOAD_FILE, on_click=lambda e: self.file_picker.pick_files(allowed_extensions=["json", "txt"])),
-                    ft.OutlinedButton("لصق نص", icon=ft.Icons.PASTE, on_click=lambda e: self.prompt("استيراد نسخة", "الصق محتوى JSON", self.import_backup, multiline=True)),
-                ], wrap=True),
-            ], spacing=8)),
+                ft.Row([ft.Icon(ft.Icons.SEND_ROUNDED, color="#29A9E8"), title("قنوات المطور", 16)]),
+                muted("تابع القنوات أو تواصل مع المطور مباشرة عبر تيليجرام.", 12),
+                *telegram_tiles,
+            ], spacing=4)),
             card(ft.Column([
                 ft.Row([title("سجل العمليات"), ft.Container(expand=True),
                         ft.IconButton(ft.Icons.REFRESH, on_click=lambda e: self.render()),
@@ -1095,38 +1160,9 @@ class TwistApp:
             ft.Container(height=10),
         ], spacing=12, scroll=ft.ScrollMode.AUTO)
 
-    def export_backup(self):
-        self.page.set_clipboard(core.export_db_json())
-        self.toast("💾 تم نسخ النسخة الاحتياطية للحافظة — احفظها في مكان آمن", OK)
-
-    def import_backup(self, raw):
-        if not raw:
-            return
-        try:
-            n = core.import_db_json(raw)
-            self.toast(f"✅ تم الاستيراد: {n} حساب", OK)
-            self.go(1)
-        except Exception as ex:
-            self.toast(f"⚠️ ملف غير صالح: {ex}", DANGER)
-
-    def _on_file(self, e: ft.FilePickerResultEvent):
-        if not e.files:
-            return
-        f = e.files[0]
-        try:
-            with open(f.path, "r", encoding="utf-8") as fh:
-                self.import_backup(fh.read())
-        except Exception as ex:
-            self.toast(f"⚠️ تعذر قراءة الملف: {ex}", DANGER)
-
 
 def main(page: ft.Page):
-    fp = ft.FilePicker()
-    page.overlay.append(fp)
-    app = TwistApp.__new__(TwistApp)
-    app.file_picker = fp
-    fp.on_result = lambda e: app._on_file(e)
-    TwistApp.__init__(app, page)
+    TwistApp(page)
 
 
 ft.app(target=main, assets_dir="assets")
