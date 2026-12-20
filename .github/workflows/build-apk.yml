@@ -52,20 +52,19 @@ jobs:
           p = pathlib.Path(sys.argv[1])
           text = p.read_text(errors="replace") if p.exists() else "Build log was not created."
           text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-          lines = [line.strip() for line in text.splitlines() if line.strip()]
+          lines = [line.strip() for line in text.replace("\r", "\n").splitlines() if line.strip()]
           generic = "Error building Flet app - see the log of failed command above."
+          lines = [line for line in lines if generic not in line and "Running Flutter doctor" not in line and not set(line) <= set("╭╰─ ")]
           recent = []
-          for line in reversed(lines):
-              if generic in line:
-                  continue
+          for line in lines:
               if not recent or line != recent[-1]:
                   recent.append(line)
-              if len(recent) >= 35:
-                  break
-          summary = "\n".join(reversed(recent))[-5000:] or "No useful build output was available."
+          summary = "\n".join(recent)[-12000:] or "No useful build output was available."
           summary = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED]", summary)
-          summary = summary.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print(f"::error title=Flet build diagnostic::{summary}")
+          chunks = [summary[i:i + 1000] for i in range(0, len(summary), 1000)]
+          for index, chunk in enumerate(chunks, 1):
+              chunk = chunk.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Flet diagnostic {index}/{len(chunks)}::{chunk}")
           PY
       - name: Verify APK artifact exists
         run: |
