@@ -7,6 +7,7 @@
 - `src/main.py`: الواجهة والصفحة الافتتاحية وروابط تيليجرام.
 - `src/core.py`: منطق التطبيق، الجدولة، وتخزين قاعدة البيانات المشفرة.
 - `src/lib/security.py`: AES-256-CBC مع PKCS#7، وHMAC-SHA256 للتحقق من سلامة النص المشفر، وBase64 للنقل، وفحص شهادة HTTPS pin إضافي.
+- `src/pyaes/`: تنفيذ AES النقي من pyaes 1.6.1 مضمّن لتفادي اعتماد التنزيل أثناء بناء Android؛ الترخيص MIT مرفق.
 - `src/assets/`: أيقونة التطبيق، أيقونة Android adaptive، شاشة splash، وخط Cairo.
 - `.github/workflows/build-apk.yml`: بناء APK artifact من GitHub Actions؛ لا يحتوي الـworkflow على مفتاح التوقيع.
 

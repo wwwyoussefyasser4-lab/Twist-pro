@@ -7,7 +7,6 @@ dependencies = [
   "flet==0.28.3",
   "requests",
   "urllib3",
-  "pyaes==1.6.1",
 ]
 
 [tool.flet]
