@@ -11,6 +11,11 @@ import flet as ft
 
 import core
 from core import PACKAGES, TwistClient, egypt_now, format_elapsed_arabic, strip_html
+from lib.device_guard import is_android_emulator
+from lib.update_policy import fetch_update_policy, requires_update
+
+APP_VERSION = "2.2.0"
+UPDATE_CHANNELS = ("https://t.me/TEAM_J_O_E", "https://t.me/C_8_G_8")
 
 # ============ الألوان ============
 W = lambda a: ft.Colors.with_opacity(a, "white")
@@ -49,6 +54,10 @@ def muted(t, size=13):
 class TwistApp:
     def __init__(self, page: ft.Page):
         self.page = page
+        self.emulator_blocked = is_android_emulator()
+        self.update_checking = not self.emulator_blocked
+        self.force_update = False
+        self.update_policy = {}
         self.op_lock = threading.Lock()
         self.tab = 0
         self._busy_dlg = None
@@ -132,7 +141,13 @@ class TwistApp:
             ], alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=15, tight=True),
         )
-        page.add(ft.Stack([app_root, self.splash], expand=True))
+        self.access_gate = ft.Container(
+            left=0, right=0, top=0, bottom=0, visible=False, bgcolor=BG,
+            gradient=ft.LinearGradient(begin=ft.alignment.top_left, end=ft.alignment.bottom_right,
+                                      colors=["#10102B", "#080812", "#06141B"]),
+        )
+        self.root_stack = ft.Stack([app_root, self.splash, self.access_gate], expand=True)
+        page.add(self.root_stack)
 
         core.NOTIFY_LISTENERS.append(self._on_notify)
         try:
@@ -141,12 +156,13 @@ class TwistApp:
             pass
 
         self.render()
+        if self.emulator_blocked:
+            return
         self.splash.opacity = 1
         self._splash_logo.scale = 1.0
         page.update()
-        core.start_scheduler()
-        page.run_thread(self._catch_up)
         page.run_thread(self._dismiss_splash)
+        threading.Thread(target=self._check_update_policy, name="twist-update-check", daemon=True).start()
 
     # ============ أدوات عامة ============
     def toast(self, msg, color="#2A2A36"):
@@ -325,7 +341,76 @@ class TwistApp:
         self._build_nav()
         self.render()
 
+    def _open_update_channel(self, url):
+        try:
+            self.page.launch_url(url)
+        except Exception:
+            self.toast("تعذر فتح تيليجرام؛ افتح الرابط يدويًا.", DANGER)
+
+    def _check_update_policy(self):
+        required = False
+        try:
+            self.update_policy = fetch_update_policy()
+            required = requires_update(APP_VERSION, self.update_policy)
+        except Exception:
+            # Fail open if the public policy host is unavailable; do not brick users offline.
+            pass
+        self.force_update = required
+        self.update_checking = False
+        if not required:
+            core.start_scheduler()
+            try:
+                self.page.run_thread(self._catch_up)
+            except Exception:
+                pass
+        try:
+            self.page.run_thread(self.render)
+        except Exception:
+            self.render()
+
+    def _access_gate_view(self):
+        if self.emulator_blocked:
+            heading = "التطبيق غير متاح على المحاكي"
+            detail = "شغّل Twist Pro على هاتف أو جهاز Android حقيقي. لا يتم حظر الأجهزة الحقيقية بناءً على نوع المعالج وحده."
+            buttons = []
+            icon = ft.Icons.PHONE_ANDROID
+        elif self.update_checking:
+            heading = "جارٍ التحقق من إصدار التطبيق"
+            detail = "لحظات من فضلك…"
+            buttons = [ft.ProgressRing(width=36, height=36, color=ACCENT2)]
+            icon = ft.Icons.SYSTEM_UPDATE
+        else:
+            heading = "تحديث إجباري مطلوب"
+            detail = "إصدارك لم يعد مدعومًا. حمّل النسخة الجديدة من قنوات المطور الرسمية ثم أعد فتح التطبيق."
+            buttons = [
+                ft.FilledButton("قناة TEAM JOE", icon=ft.Icons.OPEN_IN_NEW,
+                                on_click=lambda e: self._open_update_channel(UPDATE_CHANNELS[0]),
+                                style=ft.ButtonStyle(bgcolor=ACCENT), expand=True),
+                ft.OutlinedButton("قناة C_8_G_8", icon=ft.Icons.OPEN_IN_NEW,
+                                  on_click=lambda e: self._open_update_channel(UPDATE_CHANNELS[1]),
+                                  expand=True),
+            ]
+            icon = ft.Icons.SYSTEM_UPDATE
+        return ft.Container(
+            expand=True, padding=28,
+            content=ft.Column([
+                ft.Icon(icon, size=60, color=ACCENT2),
+                ft.Text(heading, size=23, weight=ft.FontWeight.BOLD, color=TXT,
+                        text_align=ft.TextAlign.CENTER),
+                ft.Text(detail, size=15, color=MUTED, text_align=ft.TextAlign.CENTER),
+                *buttons,
+            ], alignment=ft.MainAxisAlignment.CENTER,
+               horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=18, expand=True),
+        )
+
     def render(self):
+        if self.emulator_blocked or self.update_checking or self.force_update:
+            self.nav.visible = False
+            self.access_gate.content = self._access_gate_view()
+            self.access_gate.visible = True
+            self.page.update()
+            return
+        self.access_gate.visible = False
         views = [self.view_home, self.view_accounts, self.view_smart, self.view_stats, self.view_more]
         try:
             self.nav.visible = not self.login_active
