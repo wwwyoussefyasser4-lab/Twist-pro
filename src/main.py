@@ -1143,7 +1143,7 @@ class TwistApp:
                 ft.Row([ft.Icon(ft.Icons.SCHEDULE, color=ACCENT), ft.Text("تشغيل الجدولة التلقائية", color=TXT, expand=True),
                         ft.CupertinoSwitch(value=bool(core.get_setting("scheduler_on", True)), active_color=OK,
                                   on_change=lambda e: core.set_setting("scheduler_on", e.control.value))]),
-                muted("بتراجع كل 30 ثانية: نبض الجلسة كل 6 ساعات + التجميع والسحب في مواعيدهم لكل الحسابات.", 11),
+                muted("بتراجع كل 30 ثانية: نبض الجلسة كل 40 دقيقة + التجميع والسحب في مواعيدهم لكل الحسابات.", 11),
             ])),
             card(ft.Column([
                 ft.Row([ft.Icon(ft.Icons.SEND_ROUNDED, color="#29A9E8"), title("قنوات المطور", 16)]),
@@ -1161,7 +1161,27 @@ class TwistApp:
         ], spacing=12, scroll=ft.ScrollMode.AUTO)
 
 
+def _blocked_screen(page: ft.Page, reason):
+    page.title = "Twist Pro"
+    page.rtl = True
+    page.bgcolor = BG
+    page.add(ft.Container(expand=True, alignment=ft.alignment.center, padding=30, content=ft.Column([
+        ft.Icon(ft.Icons.GPP_BAD_ROUNDED, color=DANGER, size=72),
+        ft.Text("تم إيقاف التطبيق", size=22, weight=ft.FontWeight.BOLD, color=TXT),
+        ft.Text("توقيع النسخة دي مش مطابق للنسخة الأصلية، وممكن تكون معدّلة أو معاد توقيعها. "
+                "نزّل النسخة الأصلية من قنوات المطور.", size=14, color=MUTED, text_align=ft.TextAlign.CENTER),
+        ft.Text(f"({reason})", size=11, color=MUTED),
+    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, alignment=ft.MainAxisAlignment.CENTER, spacing=14)))
+    page.update()
+
+
 def main(page: ft.Page):
+    from lib.integrity import verify_signature
+    ok, reason = verify_signature()
+    core.print(f"[integrity] {reason}")
+    if not ok:
+        _blocked_screen(page, reason)
+        return
     TwistApp(page)
 
 

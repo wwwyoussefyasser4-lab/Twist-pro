@@ -40,8 +40,8 @@ jobs:
           set -o pipefail
           flet build apk --verbose \
             --compile-app \
-            --android-adaptive-icon-background "#07070F" \
-            --splash-color "#07070F" \
+            --android-adaptive-icon-background "#000000" \
+            --splash-color "#000000" \
             --build-version "2.0.0" \
             --build-number "$GITHUB_RUN_NUMBER" 2>&1 | tee "$RUNNER_TEMP/flet-build.log"
       - name: Publish sanitized build diagnostic
