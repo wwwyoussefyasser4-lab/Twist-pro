@@ -314,7 +314,7 @@ def test_and_clean_proxies(remove_dead=True, max_latency_ms=4000):
 class TwistClient:
     BASE = "https://api.twistmena.com/music"
     COLLECT_COOLDOWN_SEC = 25
-    REDEEM_COOLDOWN_SEC = 15
+    REDEEM_COOLDOWN_SEC = 60
     MAX_RETRY_AFTER_SEC = 120
 
     def __init__(self, data=None):
@@ -807,7 +807,7 @@ class TwistClient:
             seen = set()
             ok = False
 
-            for _ in range(25):
+            for _ in range(60):
                 ep = (
                     "/user/loyalty/history?paginationToken"
                     if not pt
@@ -880,7 +880,7 @@ class TwistClient:
             pass
         return False
 
-    def update_balance(self, min_monthly=0, min_daily=0):
+    def update_balance(self, min_monthly=0, min_daily=0, sync_history=True):
         if not self.token:
             return False
         expired = False
@@ -897,7 +897,8 @@ class TwistClient:
         if expired:
             self.session_expired = True
             return False
-        self.sync_history_usage(min_monthly=min_monthly, min_daily=min_daily)
+        if sync_history:
+            self.sync_history_usage(min_monthly=min_monthly, min_daily=min_daily)
         return True
 
     @staticmethod
@@ -973,7 +974,7 @@ class TwistClient:
                                 stop_all = True
                                 print(f"[COLLECT][{self.phone}] Rate limit (429) hit -> stopping remaining badge attempts")
                                 break
-                        time.sleep(random.uniform(0.6, 1.2))
+                        time.sleep(random.uniform(0.1, 0.25))
 
             for pr in data.get("progress", []):
                 if stop_all:
@@ -1002,7 +1003,7 @@ class TwistClient:
                                 stop_all = True
                                 print(f"[COLLECT][{self.phone}] Rate limit (429) hit -> stopping remaining milestone attempts")
                                 break
-                        time.sleep(random.uniform(0.6, 1.2))
+                        time.sleep(random.uniform(0.1, 0.25))
 
             if rate_limited:
                 wait = max(self.COLLECT_COOLDOWN_SEC, getattr(self, "_last_retry_after", 0) or 0)

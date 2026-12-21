@@ -577,18 +577,63 @@ class TwistApp:
             self.render()
             return
 
+        def sync_history_in_background(phone):
+            sync_client = core.get_account_client(phone)
+            if not sync_client:
+                return
+            try:
+                min_monthly = sync_client.monthly_used
+                min_daily = sync_client.daily_used
+                if not sync_client.sync_history_usage(min_monthly=min_monthly, min_daily=min_daily):
+                    return
+
+                # Merge only usage counters under the database lock, so a concurrent
+                # collect/redeem cannot be overwritten by this sync.
+                with core.db_lock:
+                    latest_data = dict(core.DB["accounts"].get(phone, {}))
+                    if not latest_data:
+                        return
+                    latest = TwistClient(latest_data)
+                    try:
+                        if latest.last_month == sync_client.last_month:
+                            latest.monthly_used = max(latest.monthly_used, sync_client.monthly_used)
+                        else:
+                            latest.last_month = sync_client.last_month
+                            latest.monthly_used = sync_client.monthly_used
+                        if latest.last_day == sync_client.last_day:
+                            latest.daily_used = max(latest.daily_used, sync_client.daily_used)
+                        else:
+                            latest.last_day = sync_client.last_day
+                            latest.daily_used = sync_client.daily_used
+                        core.save_client(latest, set_active=False)
+                    finally:
+                        latest.close()
+                try:
+                    self.page.run_thread(self.render)
+                except Exception:
+                    pass
+            finally:
+                sync_client.close()
+
         def fn():
             try:
-                ok = c.update_balance()
+                ok = c.update_balance(sync_history=False)
                 core.save_client(c)
                 notes = core.run_due_smart_on_sync(c) if ok else []
+                if ok:
+                    threading.Thread(
+                        target=sync_history_in_background,
+                        args=(c.phone,),
+                        name="twist-history-sync",
+                        daemon=True,
+                    ).start()
                 return ok, notes
             finally:
                 c.close()
 
         def done(r):
             ok, notes = r if isinstance(r, tuple) else (False, [])
-            msg = "✅ تم التحديث" if ok else "🔑 انتهت الجلسة أو تعذر الاتصال"
+            msg = "✅ تم تحديث الرصيد؛ مزامنة سجل السحب مستمرة بالخلفية" if ok else "🔑 انتهت الجلسة أو تعذر الاتصال"
             if notes:
                 msg += "\n" + "\n".join(notes)
             self.toast(msg, OK if ok else DANGER)
