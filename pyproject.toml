@@ -1,6 +1,6 @@
 [project]
 name = "twist_pro"
-version = "2.3.0"
+version = "2.4.0"
 description = "Twist Pro - تجميع كوينز تويست وسحب الباقات"
 requires-python = ">=3.9"
 dependencies = [

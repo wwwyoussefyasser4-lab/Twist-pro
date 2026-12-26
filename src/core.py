@@ -325,6 +325,7 @@ class TwistClient:
         adapter = PinnedHTTPSAdapter(pool_connections=10, pool_maxsize=15)
         self._http.mount("https://", adapter)
         self._http.trust_env = False
+        self._recovering_transport = False
 
         self.phone = data.get("phone")
         self.token = data.get("token")
@@ -477,8 +478,13 @@ class TwistClient:
         return h
 
     def req(self, method, ep, payload=None, timeout=15, auth=True):
-        """يرسل الطلب، ولو السيرفر رد 401/403 يعيد المحاولة قبل ما نعتبر الجلسة منتهية
-        (عشان رفض مؤقت أو تقطيع شبكة ما يطيّرش الجلسة)."""
+        """يرسل الطلب، ويجرب استرجاع هوية النقل قبل إعلان رفض الجلسة.
+
+        بعض جلسات Twist تظل صالحة أيامًا لكن sessionid المحلي القديم يتوقف
+        عن القبول. نعيد إنشاء sessionid فقط ونحافظ على التوكنات، ثم نعيد
+        الطلب مرة واحدة. لا يتم اعتبار الجلسة منتهية من هنا؛ المسارات
+        الأساسية هي التي تؤكد الرفض النهائي.
+        """
         res = self._req_once(method, ep, payload, timeout, auth)
         if not auth:
             return res
@@ -492,6 +498,28 @@ class TwistClient:
                 if nxt is None:
                     break
                 res = nxt
+        if (
+            res is not None
+            and res.status_code in (401, 403)
+            and not self._recovering_transport
+        ):
+            self._recovering_transport = True
+            old_session_id = self.session_id
+            try:
+                self.session_id = str(uuid.uuid4())
+                time.sleep(0.8)
+                recovered = self._req_once(method, ep, payload, timeout, auth)
+                if recovered is not None and recovered.status_code not in (401, 403):
+                    logging.info("session transport recovered for %s", ep)
+                    return recovered
+            except Exception as e:
+                logging.warning(f"session transport recovery: {e}")
+            finally:
+                self._recovering_transport = False
+            # احتفظ بالـsessionid الجديد حتى لو ظل السيرفر رافضًا؛ قد يقبله
+            # طلب لاحق بعد انتهاء الرفض المؤقت.
+            if self.session_id == old_session_id:
+                self.session_id = str(uuid.uuid4())
         return res
 
     def _req_once(self, method, ep, payload=None, timeout=15, auth=True):
