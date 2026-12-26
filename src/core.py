@@ -4,7 +4,7 @@ core.py — منطق تويست الأساسي منقول حرفياً من TWS_
 (TwistClient + الباقات + النظام الذكي + البروكسيات) بدون أي تعديل في طريقة الشغل.
 تم استبدال قاعدة بيانات البوت (مستخدمين تليجرام) بتخزين محلي لمستخدم واحد على الموبايل.
 """
-import os, re, json, time, uuid, logging, calendar, random, threading, builtins
+import os, re, glob, shutil, json, time, uuid, logging, calendar, random, threading, builtins
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote as url_quote
 import requests
@@ -202,6 +202,15 @@ def load_db():
             return migrated
         except Exception as e:
             logging.warning(f"load_db: {e}")
+            # لا نكتب فوق ملف الحسابات لو فشلت قراءته: نحتفظ بنسخة منه عشان الجلسات ما تضيعش
+            try:
+                keep = f"{DB_FILE}.unreadable.{int(time.time())}"
+                shutil.copy2(DB_FILE, keep)
+                olds = sorted(glob.glob(f"{DB_FILE}.unreadable.*"))
+                for old in olds[:-3]:
+                    os.remove(old)
+            except Exception:
+                pass
             return json.loads(json.dumps(DEFAULT_DB))
 
 
@@ -304,8 +313,9 @@ def test_and_clean_proxies(remove_dead=True, max_latency_ms=4000):
 
 class TwistClient:
     BASE = "https://api.twistmena.com/music"
-    COLLECT_COOLDOWN_SEC = 90
+    COLLECT_COOLDOWN_SEC = 25
     REDEEM_COOLDOWN_SEC = 60
+    MAX_RETRY_AFTER_SEC = 120
 
     def __init__(self, data=None):
         data = data or {}
@@ -465,6 +475,24 @@ class TwistClient:
         return h
 
     def req(self, method, ep, payload=None, timeout=15, auth=True):
+        """يرسل الطلب، ولو السيرفر رد 401/403 يعيد المحاولة قبل ما نعتبر الجلسة منتهية
+        (عشان رفض مؤقت أو تقطيع شبكة ما يطيّرش الجلسة)."""
+        res = self._req_once(method, ep, payload, timeout, auth)
+        if not auth:
+            return res
+        retries = ((401, 2), (403, 1))
+        for code, times in retries:
+            for n in range(times):
+                if res is None or res.status_code != code:
+                    break
+                time.sleep(1.2 * (n + 1))
+                nxt = self._req_once(method, ep, payload, timeout, auth)
+                if nxt is None:
+                    break
+                res = nxt
+        return res
+
+    def _req_once(self, method, ep, payload=None, timeout=15, auth=True):
         url = f"{self.BASE}{ep}"
         proxies_list = get_proxies()
         candidates = []
@@ -601,7 +629,21 @@ class TwistClient:
                 self.session_alerted = False
                 return True
             if res is not None and res.status_code in (401, 403):
-                self.session_expired = True
+                # لا نعتبر الجلسة منتهية من فشل endpoint النبضة وحده.
+                # بعض إصدارات API قد ترفض featureFlags/authed رغم أن التوكن
+                # ما زال صالحًا لمسارات الحساب الأساسية. نؤكد الحالة من
+                # endpoint الرصيد قبل إيقاف الحساب محليًا.
+                check = self.req("GET", "/user/loyalty/balance/details", timeout=8)
+                if check is not None and check.status_code == 200:
+                    try:
+                        self.balance = int(check.json().get("balance", self.balance) or 0)
+                    except (TypeError, ValueError, AttributeError):
+                        pass
+                    self.session_expired = False
+                    self.session_alerted = False
+                    return True
+                if check is not None and check.status_code in (401, 403):
+                    self.session_expired = True
                 return False
         except Exception as e:
             logging.warning(f"keep_alive: {e}")
@@ -779,7 +821,7 @@ class TwistClient:
             seen = set()
             ok = False
 
-            for _ in range(25):
+            for _ in range(60):
                 ep = (
                     "/user/loyalty/history?paginationToken"
                     if not pt
@@ -852,7 +894,7 @@ class TwistClient:
             pass
         return False
 
-    def update_balance(self, min_monthly=0, min_daily=0):
+    def update_balance(self, min_monthly=0, min_daily=0, sync_history=True):
         if not self.token:
             return False
         expired = False
@@ -869,14 +911,24 @@ class TwistClient:
         if expired:
             self.session_expired = True
             return False
-        self.sync_history_usage(min_monthly=min_monthly, min_daily=min_daily)
+        if sync_history:
+            self.sync_history_usage(min_monthly=min_monthly, min_daily=min_daily)
         return True
+
+    @staticmethod
+    def _retry_after(res, default=0):
+        try:
+            v = int(float(res.headers.get("Retry-After", "")))
+            return max(1, min(v, TwistClient.MAX_RETRY_AFTER_SEC))
+        except Exception:
+            return default
 
     def _post_collect_action(self, ep, payload=None):
         r = self.req("POST", ep, payload=payload, timeout=10)
         sc = getattr(r, "status_code", None)
         if sc == 429:
-            time.sleep(2.5)
+            self._last_retry_after = self._retry_after(r, 0)
+            time.sleep(min(max(2.5, self._last_retry_after), 6))
             r2 = self.req("POST", ep, payload=payload, timeout=10)
             sc2 = getattr(r2, "status_code", None)
             return r2, sc2, (sc2 == 429)
@@ -936,7 +988,7 @@ class TwistClient:
                                 stop_all = True
                                 print(f"[COLLECT][{self.phone}] Rate limit (429) hit -> stopping remaining badge attempts")
                                 break
-                        time.sleep(random.uniform(0.6, 1.2))
+                        time.sleep(random.uniform(0.1, 0.25))
 
             for pr in data.get("progress", []):
                 if stop_all:
@@ -965,10 +1017,11 @@ class TwistClient:
                                 stop_all = True
                                 print(f"[COLLECT][{self.phone}] Rate limit (429) hit -> stopping remaining milestone attempts")
                                 break
-                        time.sleep(random.uniform(0.6, 1.2))
+                        time.sleep(random.uniform(0.1, 0.25))
 
             if rate_limited:
-                self.collect_cooldown_until = int(time.time()) + self.COLLECT_COOLDOWN_SEC
+                wait = max(self.COLLECT_COOLDOWN_SEC, getattr(self, "_last_retry_after", 0) or 0)
+                self.collect_cooldown_until = int(time.time()) + wait
 
             self.refresh_balance_only()
             real_gain = max(0, self.balance - old_bal)
@@ -1042,8 +1095,9 @@ class TwistClient:
                 self.session_expired = True
                 return False, "🔑 <b>انتهت الجلسة!</b>\n<i>اضغط تجديد الجلسة أو أعد الدخول.</i>"
             if res is not None and res.status_code == 429:
-                self.redeem_cooldown_until = int(time.time()) + self.REDEEM_COOLDOWN_SEC
-                return False, self._redeem_cooldown_msg(self.REDEEM_COOLDOWN_SEC)
+                wait = max(self.REDEEM_COOLDOWN_SEC, self._retry_after(res, 0))
+                self.redeem_cooldown_until = int(time.time()) + wait
+                return False, self._redeem_cooldown_msg(wait)
             if res is not None and res.status_code in (200, 201):
                 try:
                     body = res.json()
@@ -1265,6 +1319,9 @@ def run_due_smart_on_sync(c):
     return notes
 
 
+KEEPALIVE_INTERVAL_SEC = 2400
+
+
 def scheduler_tick():
     now = egypt_now()
     ch = now.strftime("%H:%M")
@@ -1286,8 +1343,10 @@ def scheduler_tick():
         try:
             if c.session_expired:
                 continue
-            if now_ts - int(c.last_keepalive_ts or 0) >= 21600:
-                c.keep_alive()
+            if now_ts - int(c.last_keepalive_ts or 0) >= KEEPALIVE_INTERVAL_SEC:
+                if not c.keep_alive() and c.session_expired:
+                    time.sleep(20)
+                    c.keep_alive()
                 c.last_keepalive_ts = now_ts
                 save_client(c, set_active=False)
                 if c.session_expired:
