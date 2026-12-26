@@ -14,7 +14,7 @@ from core import PACKAGES, TwistClient, egypt_now, format_elapsed_arabic, strip_
 from lib.device_guard import is_android_emulator
 from lib.update_policy import fetch_update_policy, requires_update
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 UPDATE_CHANNELS = ("https://t.me/TEAM_J_O_E", "https://t.me/C_8_G_8")
 
 # ============ الألوان ============

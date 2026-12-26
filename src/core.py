@@ -313,9 +313,11 @@ def test_and_clean_proxies(remove_dead=True, max_latency_ms=4000):
 
 class TwistClient:
     BASE = "https://api.twistmena.com/music"
-    COLLECT_COOLDOWN_SEC = 25
+    # تقليل الفاصل أكثر من ذلك يجعل API يرد بـ429 ويوقف بقية المهام.
+    COLLECT_COOLDOWN_SEC = 180
     REDEEM_COOLDOWN_SEC = 60
     MAX_RETRY_AFTER_SEC = 120
+    COLLECT_SUCCESS_CODES = (200, 201, 202, 204)
 
     def __init__(self, data=None):
         data = data or {}
@@ -724,13 +726,13 @@ class TwistClient:
                 return (
                     f"╭───〔 🎯 <b>فـحـص الـمـهـام</b> 〕───╮\n\n"
                     f"📱 <b>الـرقـم:</b> <code>{self.phone}</code>\n"
-                    f"🔑 <b>الجلسة مرفوضة على مسار المهام (401/403) — جدّد الجلسة.</b>"
+                    f"🔑 <b>الجلسة محتاجة تجديد — جدّدها وحاول تاني.</b>"
                 )
             if res is None or res.status_code != 200:
                 return (
                     f"╭───〔 🎯 <b>فـحـص الـمـهـام</b> 〕───╮\n\n"
                     f"📱 <b>الـرقـم:</b> <code>{self.phone}</code>\n"
-                    f"⚠️ <b>تعذر جلب المهام من السيرفر (كود: <code>{getattr(res, 'status_code', '?')}</code>).</b>"
+                    f"⚠️ <b>تعذر جلب المهام دلوقتي. اتأكد من الاتصال وحاول تاني.</b>"
                 )
             self.session_expired = False
             self.session_alerted = False
@@ -789,10 +791,11 @@ class TwistClient:
                 f"<b>📊 عدادات التقدم:</b>\n<blockquote>{prog_block}</blockquote>"
             )
         except Exception as e:
+            logging.warning(f"inspect_tasks: {e}")
             return (
                 f"╭───〔 🎯 <b>فـحـص الـمـهـام</b> 〕───╮\n\n"
                 f"📱 <b>الـرقـم:</b> <code>{self.phone}</code>\n"
-                f"⚠️ <b>خطأ أثناء فحص المهام:</b> <code>{e}</code>"
+                f"⚠️ <b>حصلت مشكلة مؤقتة أثناء فحص المهام. حاول تاني.</b>"
             )
 
     @staticmethod
@@ -950,7 +953,7 @@ class TwistClient:
                 return False, "🔑 <b>انتهت الجلسة!</b>\n<i>اضغط تجديد الجلسة أو أعد الدخول.</i>"
             if res is None or res.status_code != 200:
                 print(f"[COLLECT][{self.phone}] Failed to fetch achievements: status={getattr(res, 'status_code', None)}")
-                return False, f"⚠️ السيرفر مردش على المهام (كود: {getattr(res, 'status_code', '?')})"
+                return False, "⚠️ تعذر جلب المهام دلوقتي. اتأكد من الاتصال وحاول تاني."
 
             self.session_expired = False
             self.session_alerted = False
@@ -977,7 +980,7 @@ class TwistClient:
                         attempted += 1
                         r, sc, still_429 = self._post_collect_action(f"/loyalty/action/{tid}")
                         body = (r.text[:160].replace("\n", " ") if r is not None else "No response")
-                        if sc in (200, 201):
+                        if sc in self.COLLECT_SUCCESS_CODES:
                             ok_cnt += 1
                             print(f"[BADGE OK] {tid} | status={sc} | resp={body}")
                         else:
@@ -988,7 +991,7 @@ class TwistClient:
                                 stop_all = True
                                 print(f"[COLLECT][{self.phone}] Rate limit (429) hit -> stopping remaining badge attempts")
                                 break
-                        time.sleep(random.uniform(0.1, 0.25))
+                        time.sleep(random.uniform(0.6, 1.2))
 
             for pr in data.get("progress", []):
                 if stop_all:
@@ -1006,7 +1009,7 @@ class TwistClient:
                         attempted += 1
                         r, sc, still_429 = self._post_collect_action(f"/loyalty/action/{pid}", {"milestone": ms_num})
                         body = (r.text[:160].replace("\n", " ") if r is not None else "No response")
-                        if sc in (200, 201):
+                        if sc in self.COLLECT_SUCCESS_CODES:
                             ok_cnt += 1
                             print(f"[MILESTONE OK] {pid} ({ms_num}) | status={sc} | resp={body}")
                         else:
@@ -1017,7 +1020,7 @@ class TwistClient:
                                 stop_all = True
                                 print(f"[COLLECT][{self.phone}] Rate limit (429) hit -> stopping remaining milestone attempts")
                                 break
-                        time.sleep(random.uniform(0.1, 0.25))
+                        time.sleep(random.uniform(0.6, 1.2))
 
             if rate_limited:
                 wait = max(self.COLLECT_COOLDOWN_SEC, getattr(self, "_last_retry_after", 0) or 0)
@@ -1039,8 +1042,8 @@ class TwistClient:
 
             return True, "✨ <b>لا توجد مهام جاهزة للتجميع حالياً.</b>"
         except Exception as e:
-            print(f"[COLLECT][{self.phone}] Exception: {e}")
-            return False, f"⚠️ مشكلة اتصال: {e}"
+            logging.warning(f"collect_coins: {e}")
+            return False, "⚠️ حصلت مشكلة اتصال مؤقتة. حاول تاني بعد شوية."
 
     def smart_info(self):
         n = egypt_now()

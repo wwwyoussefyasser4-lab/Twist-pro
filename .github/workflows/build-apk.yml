@@ -44,7 +44,7 @@ jobs:
             --split-per-abi \
             --android-adaptive-icon-background "#000000" \
             --splash-color "#000000" \
-            --build-version "2.2.0" \
+            --build-version "2.3.0" \
             --build-number "$GITHUB_RUN_NUMBER" 2>&1 | tee "$RUNNER_TEMP/flet-build.log"
       - name: Publish sanitized build diagnostic
         if: failure()
