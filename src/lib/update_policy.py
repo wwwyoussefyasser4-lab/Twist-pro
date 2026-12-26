@@ -7,7 +7,7 @@ import requests
 
 UPDATE_POLICY_URL = (
     "https://raw.githubusercontent.com/wwwyoussefyasser4-lab/Twist-pro/"
-    "uploaded-source-2.1.0/update-policy.json"
+    "main/update-policy.json"
 )
 
 
